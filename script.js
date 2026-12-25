@@ -1,243 +1,150 @@
 (() => {
-  'use strict';
-  const $ = (s) => document.querySelector(s);
-  const clamp = (x, a=0, b=1) => Math.min(b, Math.max(a, x));
-  const mix = (a,b,t) => a+(b-a)*t;
-  const smooth = (a,b,x) => {const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  const opening=$('#opening'), flower=$('#sunflower'), envelope=$('.envelope'), progress=$('#progressBar');
-  const endCopy=$('.flower-ending');
-  const openingCopy=$('.flower-opening');
-  const coast=$('#coast'), flowerCanvas=$('#flowerScene');
-  const stage=(el)=>clamp(-el.getBoundingClientRect().top/Math.max(1,el.offsetHeight-el.firstElementChild.offsetHeight));
-  let p=0,f=0, targetP=0,targetF=0, activeCoast=true, activeFlower=false;
-  function updateTargets(){
-    targetP=stage(opening); targetF=stage(flower);
-    const docHeight=document.documentElement.scrollHeight-innerHeight;
-    progress.style.width=(100*clamp(scrollY/Math.max(1,docHeight)))+'%';
-    const a=opening.getBoundingClientRect(), b=flower.getBoundingClientRect();
-    activeCoast=a.bottom>0&&a.top<innerHeight;activeFlower=b.top<innerHeight&&b.bottom>0;
-  }
-  function applyScroll(){
-    const a=reduce.matches?targetP:mix(p,targetP,.13);
-    const b=reduce.matches?targetF:mix(f,targetF,.13);
-    p=Math.abs(a-targetP)<.0008?targetP:a; f=Math.abs(b-targetF)<.0008?targetF:b;
-    const flap=smooth(.03,.45,p),letter=smooth(.32,.94,p);
-    opening.style.setProperty('--p',p.toFixed(4));
-    envelope.style.setProperty('--flap',flap.toFixed(4));
-    envelope.style.setProperty('--letter',letter.toFixed(4));
-    envelope.classList.toggle('is-open',flap>.49);
-    const end=smooth(.84,.97,f);
-    flower.style.setProperty('--fade-out',smooth(.70,.81,f).toFixed(4));
-    flower.style.setProperty('--end',end.toFixed(4));
-    endCopy.classList.toggle('visible',end>.8);
-    endCopy.inert=end<.8;
-    endCopy.setAttribute('aria-hidden',end<.8?'true':'false');
-    openingCopy.setAttribute('aria-hidden',end>.8?'true':'false');
-    $('.envelope-button').setAttribute('aria-expanded',p>.75?'true':'false');
-  }
-  function toLetter(){ $('#letter').scrollIntoView({behavior:reduce.matches?'auto':'smooth'}); }
-  $('#envelopeButton').addEventListener('click',()=>{window.scrollTo({top:opening.offsetTop+opening.offsetHeight-opening.firstElementChild.offsetHeight,behavior:reduce.matches?'auto':'smooth'});if(p>.8)toLetter();});
-  $('#openScroll').addEventListener('click',()=>window.scrollTo({top:opening.offsetTop+opening.offsetHeight-opening.firstElementChild.offsetHeight,behavior:reduce.matches?'auto':'smooth'}));
-  $('#replay').addEventListener('click',()=>window.scrollTo({top:0,behavior:reduce.matches?'auto':'smooth'}));
-  addEventListener('scroll',updateTargets,{passive:true});addEventListener('resize',()=>{fit(coast);fit(flowerCanvas);updateTargets()},{passive:true});
+'use strict';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const room=$('#room'), world=$('#world'), overlay=$('#overlay'), panel=$('#panel'), body=$('#panelBody'), welcome=$('#welcome'), ambience=$('#ambience');
+const prefersReduced=matchMedia('(prefers-reduced-motion: reduce)');
+const KEY='tropas-coven-v1:';
+const clamp=(v,min=0,max=1)=>Math.max(min,Math.min(max,v));
+let storeWorks=true;
+function read(key,fallback){try{const v=localStorage.getItem(KEY+key);return v===null?fallback:JSON.parse(v)}catch{storeWorks=false;return fallback}}
+function write(key,value){try{localStorage.setItem(KEY+key,JSON.stringify(value));return true}catch{storeWorks=false;return false}}
+let settings=read('settings',{weather:'rain',volume:.72,dim:false,sign:'',cat:0});
+if(!settings||typeof settings!=='object')settings={};
+settings={weather:'rain',volume:.72,dim:false,sign:'',cat:0,...settings};
+if(!Number.isFinite(settings.volume))settings.volume=.72;
+settings.volume=clamp(settings.volume);
+function persistSettings(){write('settings',settings)}
+let pan=.10, roomW=0, worldW=0, worldH=0, roomH=0, drag=null, ignoreTapUntil=0, active=null,lastFocus=null;
+const anchors={cat:.18,window:.32,diary:.64,stars:.80,tarot:.81,tea:.93};
+function position(animate=false){const overflow=Math.max(0,worldW-roomW); const x=overflow?-pan*overflow:(roomW-worldW)/2; const y=(roomH-worldH)/2;world.style.transition=animate&&!prefersReduced.matches?'transform .55s cubic-bezier(.22,.75,.22,1)':'none';world.style.transform='translate3d('+x+'px,'+y+'px,0)';$('#cameraThumb').style.left=(pan*67)+'px';$('#panLeft').disabled=pan<.005;$('#panRight').disabled=pan>.995;room.classList.toggle('can-pan',overflow>2);$('.camera-controls').style.display=overflow>2?'flex':'none';}
+function fit(){const r=room.getBoundingClientRect();roomW=r.width;roomH=r.height;const ratio=1672/941;if(!roomW||!roomH)return;const mobile=roomW<760;worldW=mobile?Math.max(roomW,roomH*ratio):Math.min(roomW,roomH*ratio);worldH=worldW/ratio;world.style.width=worldW+'px';world.style.height=worldH+'px';position(false)}
+function focusArea(name){if(worldW>roomW){pan=clamp((anchors[name]*worldW-roomW/2)/(worldW-roomW));position(true)}dismissWelcome()}
+function dismissWelcome(){welcome.classList.add('away')}
+room.addEventListener('pointerdown',e=>{if(e.target.closest('button')||worldW<=roomW||e.button>0)return;drag={id:e.pointerId,x:e.clientX,pan,moved:false};room.setPointerCapture(e.pointerId)});
+room.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const dx=e.clientX-drag.x;if(Math.abs(dx)>5)drag.moved=true;if(drag.moved){pan=clamp(drag.pan-dx/(worldW-roomW));room.classList.add('dragging');position(false);dismissWelcome()}});
+function stopDrag(e){if(!drag||e.pointerId!==drag.id)return;if(drag.moved)ignoreTapUntil=Date.now()+250;room.classList.remove('dragging');drag=null}
+room.addEventListener('pointerup',stopDrag);room.addEventListener('pointercancel',stopDrag);
+$('#panLeft').addEventListener('click',()=>{pan=clamp(pan-.27);position(true);dismissWelcome()});
+$('#panRight').addEventListener('click',()=>{pan=clamp(pan+.27);position(true);dismissWelcome()});
+window.addEventListener('resize',fit,{passive:true});new ResizeObserver(fit).observe(room);
+window.addEventListener('keydown',e=>{if(active||['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.key==='ArrowRight'||e.key==='ArrowLeft'){pan=clamp(pan+(e.key==='ArrowRight'?.2:-.2));position(true);dismissWelcome()}});
+setTimeout(dismissWelcome,7200);
 
-  // Everything in the scenery is drawn locally: solid toy-brick geometry, distant waves, and warm light.
-  const seeded=(n)=>{let x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)};
-  const palette=(a,b,t)=>'rgb('+a.map((v,i)=>Math.round(mix(v,b[i],t))).join(',')+')';
-  function fit(c){
-    const r=c.getBoundingClientRect(), dpr=Math.min(devicePixelRatio||1,r.width<760?1.5:2);
-    c.width=Math.round(r.width*dpr);c.height=Math.round(r.height*dpr);
-    c._w=r.width;c._h=r.height;c._dpr=dpr;
-  }
-  function ctxFor(c){let x=c.getContext('2d');x.setTransform(c._dpr,0,0,c._dpr,0,0);return x;}
-  function poly(ctx,pts,fill,stroke){ctx.beginPath();for(let i=0;i<pts.length;i++)i?ctx.lineTo(...pts[i]):ctx.moveTo(...pts[i]);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
-  function ellipse(ctx,x,y,rx,ry,fill){ctx.beginPath();ctx.ellipse(x,y,Math.max(.1,rx),Math.max(.1,ry),0,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();}
-  function rr(ctx,x,y,w,h,r,fill){ctx.beginPath();ctx.roundRect(x,y,w,h,Math.min(r,w/2,h/2));ctx.fillStyle=fill;ctx.fill();}
-  function linear(ctx,x1,y1,x2,y2,stops){let g=ctx.createLinearGradient(x1,y1,x2,y2);stops.forEach(([n,c])=>g.addColorStop(n,c));return g;}
-  function radial(ctx,x,y,r,stops){let g=ctx.createRadialGradient(x,y,0,x,y,Math.max(1,r));stops.forEach(([n,c])=>g.addColorStop(n,c));return g;}
-  function stud(ctx,x,y,rx,ry,c,side){
-    ellipse(ctx,x,y+ry*.75,rx,ry,side);
-    ellipse(ctx,x,y,rx,ry,c);
-    ctx.strokeStyle='rgba(255,255,255,.2)';ctx.lineWidth=.8;ctx.beginPath();ctx.ellipse(x,y,rx*.93,ry*.87,0,Math.PI,Math.PI*1.78);ctx.stroke();
-  }
-  function brick(ctx,x,y,w,d,h,top,front,side,studs=0){
-    // Isometric play-brick with a raised rectangular top and visible front/right faces.
-    const dx=d*.75,dy=d*.33;
-    poly(ctx,[[x,y],[x+w,y],[x+w,y+h],[x,y+h]],front);
-    poly(ctx,[[x+w,y],[x+w+dx,y-dy],[x+w+dx,y-dy+h],[x+w,y+h]],side);
-    poly(ctx,[[x,y],[x+dx,y-dy],[x+w+dx,y-dy],[x+w,y]],top);
-    if(studs){for(let j=0;j<studs;j++){let sx=x+(j+.5)*w/studs+dx*.42;stud(ctx,sx,y-dy*.48,Math.min(w/studs*.29,d*.20),d*.11,top,front)}}
-    ctx.strokeStyle='rgba(255,255,255,.13)';ctx.lineWidth=.6;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+w,y);ctx.lineTo(x+w+dx,y-dy);ctx.stroke();
-  }
-  function drawClouds(ctx,w,h,bright,time){
-    for(let i=0;i<8;i++){
-      const x=(seeded(i+100)*1.25-.15)*w+Math.sin(time*.00008+i)*w*.009;
-      const y=(.06+seeded(i+107)*.24)*h;
-      const r=(.1+seeded(i+112)*.15)*w;
-      ctx.save();ctx.translate(x,y);ctx.scale(1,.17);
-      ctx.fillStyle=radial(ctx,0,0,r,[[0,bright?'rgba(255,233,193,.31)':'rgba(224,226,217,.23)'],[.6,bright?'rgba(255,239,213,.14)':'rgba(182,193,192,.13)'],[1,'rgba(255,255,255,0)']]);ctx.fillRect(-r,-r,r*2,r*2);ctx.restore();
-    }
-  }
-  function drawSea(ctx,w,h,horizon,t,warm,sunX){
-    const seaTop=palette([75,111,125],[143,149,123],warm),seaBottom=palette([25,54,67],[66,108,113],warm);
-    ctx.fillStyle=linear(ctx,0,horizon,0,h,[[0,seaTop],[.65,palette([47,80,93],[91,126,126],warm)],[1,seaBottom]]);ctx.fillRect(0,horizon,w,h-horizon);
-    if(warm>.03){
-      ctx.save();ctx.globalAlpha=.34*warm;ctx.fillStyle=linear(ctx,0,horizon,0,h,[[0,'rgba(255,226,137,.6)'],[1,'rgba(232,180,89,0)']]);poly(ctx,[[sunX-w*.008,horizon],[sunX+w*.008,horizon],[sunX+w*.15,h],[sunX-w*.19,h]],ctx.fillStyle);ctx.restore();
-    }
-    const rows=21;
-    for(let row=0;row<rows;row++){
-      const v=(row+1)/rows,y=horizon+(h-horizon)*Math.pow(v,1.8);
-      let lens=16+v*88, count=Math.floor(w/lens)+4;
-      for(let j=0;j<count;j++){
-        const num=row*157+j; const ww=lens*(.35+seeded(num+3)*.65);
-        const x=(j-1)*lens+seeded(num+1)*lens*.6+Math.sin(t*.00065+row*.36+j)*v*5;
-        let color=warm>.05?palette([153,174,181],[239,211,149],warm*.8):'#9bbfc8';
-        let glow=warm*Math.max(0,1-Math.abs(x-sunX)/(20+w*v*.19));
-        ctx.globalAlpha=.07+seeded(num+8)*.21+glow*.42;
-        poly(ctx,[[x,y],[x+ww,y-.7],[x+ww+3+v*10,y+1+v*3],[x+3,y+1+v*3]],glow>.22?'#f8dd93':color);
-      }
-    }ctx.globalAlpha=1;
-  }
-  function distantLand(ctx,w,h,y,bright){
-    const col=bright?'#697c73':'#58717a';
-    ctx.fillStyle=col; ctx.beginPath();ctx.moveTo(0,y);
-    for(let i=0;i<=26;i++){let x=i*w/26,amp=(.2+.8*Math.abs(i-13)/13)*h*.032;ctx.lineTo(x,y-amp*(.4+seeded(i+49)));}
-    ctx.lineTo(w,y+4);ctx.lineTo(0,y+4);ctx.fill();
-    ctx.fillStyle=bright?'#b6b99544':'#bed3d43d';ctx.fillRect(0,y,w,1);
-  }
-  function lighthouse(ctx,x,y,s){
-    // Beacon and small coast cottage in a tiny interlocking-brick harbor.
-    brick(ctx,x-31*s,y+8*s,83*s,39*s,10*s,'#938c75','#665f53','#6e6f61',4);
-    brick(ctx,x+5*s,y-1*s,25*s,19*s,9*s,'#ddd0ad','#b4a894','#989c91',2);
-    for(let i=0;i<4;i++){const colors=i===2?['#b97d61','#9f6150','#835c51']:['#e1d8bb','#c1bba7','#a5ab9e'];brick(ctx,x+8*s,y-(i+1)*13*s,19*s,12*s,13*s,...colors,0)}
-    brick(ctx,x+4*s,y-60*s,27*s,18*s,10*s,'#e1d8b8','#d0bea1','#a89b88',0);
-    brick(ctx,x+8*s,y-72*s,19*s,14*s,12*s,'#d7c08d','#d5a65f','#a77647',0);
-    poly(ctx,[[x+2*s,y-72*s],[x+18*s,y-87*s],[x+43*s,y-78*s],[x+32*s,y-72*s]],'#754c42');
-    poly(ctx,[[x+2*s,y-72*s],[x+18*s,y-87*s],[x+34*s,y-72*s]],'#ae7665');
-    ctx.fillStyle=radial(ctx,x+20*s,y-66*s,24*s,[[0,'#ffe8a06b'],[1,'#ffe8a000']]);ctx.fillRect(x-4*s,y-90*s,48*s,48*s);
-  }
-  function coastDraw(t){
-    const w=coast._w,h=coast._h;if(!w||!h)return;const ctx=ctxFor(coast),mob=w<760;
-    const hy=h*.51;
-    ctx.fillStyle=linear(ctx,0,0,0,hy,[[0,'#516873'],[.48,'#81949a'],[.83,'#b3b6b0'],[1,'#dec8a5']]);ctx.fillRect(0,0,w,h);
-    const lx=w*.76,ly=h*.33;
-    ctx.fillStyle=radial(ctx,lx,ly,Math.max(w,h)*.42,[[0,'rgba(237,215,179,.26)'],[1,'rgba(237,215,179,0)']]);ctx.fillRect(0,0,w,hy);
-    drawClouds(ctx,w,h,false,t);
-    distantLand(ctx,w,h,hy,false);drawSea(ctx,w,h,hy,t,.09,lx);
-    // Harbor silhouette with small rectangular breakwater stones.
-    const q=Math.min(w/900,h/540), start=w*(mob?.74:.82);
-    for(let i=0;i<11;i++){let k=i*12*q,x=start+k,y=hy+8*q+k*.18;brick(ctx,x,y,22*q,24*q,7*q,'#8e9386','#626d69','#536562',1)}
-    lighthouse(ctx,start+36*q,hy+18*q,q*.94);
-    // The few foreground blocks act as a tactile miniature coastline.
-    const y0=h*.91, scale=Math.max(.65,Math.min(h/760,w/960));
-    for(let i=0;i<18;i++){
-      const bw=(48+seeded(i+44)*76)*scale,x=w*.55+i*60*scale,y=y0+i*5*scale+seeded(i+11)*18;
-      brick(ctx,x,y,bw,52*scale,17*scale,'#8a9b97','#536969','#52656a',2);
-    }
-    // A very fine, deterministic mist/grain.
-    ctx.globalAlpha=.06;for(let i=0;i<750;i++){ctx.fillStyle=i%2?'#fff5db':'#102838';ctx.fillRect(seeded(i+3000)*w,seeded(i+6000)*h,1.1,1.1)}ctx.globalAlpha=1;
-  }
-  function leaf(ctx,x,y,len,angle,scale){
-    ctx.save();ctx.translate(x,y);ctx.rotate(angle);
-    const L=len*scale;
-    // Curved, chamfered molded wedge, with a bright molded ridge.
-    poly(ctx,[[0,0],[L*.25,-L*.20],[L*.72,-L*.25],[L,-L*.04],[L*.72,L*.18],[L*.29,L*.16]],'#315d46');
-    poly(ctx,[[0,-L*.045],[L*.25,-L*.24],[L*.72,-L*.29],[L,-L*.08],[L*.72,L*.09],[L*.29,L*.11]],linear(ctx,0,-L*.25,0,L*.15,[[0,'#7c9d4e'],[.45,'#57853f'],[1,'#3b7045']]));
-    ctx.strokeStyle='#a1b76a88';ctx.lineWidth=Math.max(1,L*.014);ctx.beginPath();ctx.moveTo(L*.08,-L*.04);ctx.lineTo(L*.83,-L*.075);ctx.stroke();
-    for(let i=0;i<2;i++)stud(ctx,L*(.35+.25*i),-L*.08,L*.095,L*.046,'#6a984e','#3f6b3f');
-    ctx.restore();
-  }
-  function petal(ctx,angle,r,unfold,index,back){
-    ctx.save();ctx.rotate(angle);
-    const inner=r*.49, outer=r*(.61+.62*unfold), width=r*(.12+.095*unfold);
-    let offset=back?0:r*.10;
-    const top=back?['#e1ad37','#d09b2a','#a9711d']:['#ffdf67','#f4bd36','#d58e20'];
-    // Petal thickness and a beveled top: each petal reads as a separate building piece.
-    poly(ctx,[[inner,-width*.30+offset],[outer-r*.11,-width*.78+offset],[outer+ r*.017,offset],[outer-r*.11,width*.81+offset],[inner,width*.33+offset]],back?'#946523':'#b77a21');
-    const g=linear(ctx,inner,-width,outer,width,[[0,top[2]],[.44,top[1]],[1,top[0]]]);
-    poly(ctx,[[inner,-width*.30],[outer-r*.14,-width*.82],[outer-r*.045,-width*.67],[outer,0],[outer-r*.045,width*.67],[outer-r*.14,width*.82],[inner,width*.33]],g);
-    poly(ctx,[[inner,-width*.30],[outer-r*.14,-width*.82],[outer-r*.045,-width*.67],[outer,0],[outer-r*.19,-width*.18]],'rgba(255,240,148,.22)');
-    poly(ctx,[[inner,width*.33],[outer-r*.14,width*.82],[outer-r*.045,width*.67],[outer,0],[outer-r*.19,width*.18]],'rgba(127,75,13,.13)');
-    if(unfold>.35&&!back){stud(ctx,outer-r*.27,0,r*.073,r*.07,'#f9ce54','#c99326')}
-    ctx.restore();
-  }
-  function flowerDraw(t){
-    const w=flowerCanvas._w,h=flowerCanvas._h;if(!w||!h)return;
-    const ctx=ctxFor(flowerCanvas),mobile=w<760;
-    const bloom=smooth(.05,.70,f), turn=smooth(.30,.93,f), warmth=smooth(.04,1,f);
-    const hy=h*(mobile?.67:.57);
-    const sx=mix(w*(mobile?.17:.48),w*(mobile?.88:.91),turn),sy=mix(h*(mobile?.45:.36),h*(mobile?.34:.17),turn)-Math.sin(turn*Math.PI)*h*.07;
-    ctx.fillStyle=linear(ctx,0,0,0,hy,[[0,palette([78,105,119],[133,162,165],warmth)],[.7,palette([122,143,148],[224,186,121],warmth)],[1,palette([177,175,155],[245,211,149],warmth)]]);ctx.fillRect(0,0,w,h);
-    const sr=Math.min(w*.085,h*.105)*(1+.12*warmth);
-    ctx.fillStyle=radial(ctx,sx,sy,sr*3.2,[[0,'rgba(255,245,191,.52)'],[.35,'rgba(255,229,150,.30)'],[1,'rgba(255,211,113,0)']]);ctx.fillRect(sx-sr*3.2,sy-sr*3.2,sr*6.4,sr*6.4);
-    drawClouds(ctx,w,h,true,t);
-    ellipse(ctx,sx,sy,sr,sr,linear(ctx,sx,sy-sr,sx,sy+sr,[[0,'#fff6b8'],[1,'#f8cf79']]));
-    distantLand(ctx,w,h,hy,true);drawSea(ctx,w,h,hy,t,.25+.75*warmth,sx);
-    // Island: toy-brick base, raised soil, little grass tiles, warm cast shadow.
-    const cx=w*(mobile?.50:.72),baseY=h*(mobile?.91:.88),r=Math.min(w*(mobile?.198:.125),h*(mobile?.136:.178));
-    const soilW=r*2.7,soilD=r*.80;
-    ctx.fillStyle=radial(ctx,cx,baseY+r*.31,soilW*.9,[[0,'#203c3b75'],[1,'#203c3b00']]);
-    ctx.save();ctx.translate(cx,baseY+r*.2);ctx.scale(1,.23);ctx.fillRect(-soilW,-soilW,soilW*2,soilW*2);ctx.restore();
-    brick(ctx,cx-soilW*.57,baseY+soilD*.28,soilW,soilD,r*.25,'#8d8061','#675b4b','#534f43',0);
-    brick(ctx,cx-soilW*.57,baseY+soilD*.02,soilW,soilD,r*.22,'#697d4a','#4c653d','#3e5840',0);
-    for(let i=0;i<6;i++)for(let j=0;j<2;j++)stud(ctx,cx-soilW*.49+i*soilW*.175+j*soilD*.18,baseY-soilD*.1-j*soilD*.16,r*.095,r*.050,'#83a05f','#4e7246');
-    // Stem is a gently bent series of molded pieces.
-    const stemH=Math.min(h*(mobile?.31:.46),r*3.2),lean=mix(-r*.37,r*.66,turn),sx0=cx,sy0=baseY-r*.12;
-    const headX=cx+lean,headY=sy0-stemH;
-    const stemAt=(u)=>[sx0+lean*u*u,sy0-stemH*u];
-    ctx.lineCap='round';ctx.lineJoin='round';
-    ctx.beginPath();ctx.moveTo(sx0,sy0);ctx.quadraticCurveTo(sx0,sy0-stemH*.51,headX,headY);
-    ctx.lineWidth=r*.16;ctx.strokeStyle='#264b38';ctx.stroke();
-    ctx.beginPath();ctx.moveTo(sx0-r*.015,sy0);ctx.quadraticCurveTo(sx0-r*.015,sy0-stemH*.51,headX-r*.015,headY);ctx.lineWidth=r*.112;ctx.strokeStyle='#5e8e49';ctx.stroke();
-    ctx.beginPath();ctx.moveTo(sx0-r*.044,sy0);ctx.quadraticCurveTo(sx0-r*.044,sy0-stemH*.51,headX-r*.044,headY);ctx.lineWidth=r*.035;ctx.strokeStyle='#9eb969';ctx.stroke();
-    for(let i=1;i<8;i++){const [x,y]=stemAt(i/9);ellipse(ctx,x,y,r*.084,r*.026,'#355e41');ellipse(ctx,x,y-r*.014,r*.084,r*.020,'#83a35b')}
-    let [lx,ly]=stemAt(.31);leaf(ctx,lx,ly,r*1.12,-2.62,.76+.24*bloom);
-    [lx,ly]=stemAt(.53);leaf(ctx,lx,ly,r*1.22,-.49,.74+.26*bloom);
-    // The disk's plane is perpendicular to a normal that points toward the sun.
-    // Foreshortening along the normal and visible extrusion give the head a real side profile.
-    const facing=Math.atan2(sy-headY,sx-headX);
-    const nx=Math.cos(facing),ny=Math.sin(facing);
-    const sideOn=mix(.40,.30,turn)+Math.sin(Math.PI*turn)*.34;
-    const thickness=r*(.16+.10*bloom);
-    const faceOrigin=(depth)=>{
-      ctx.translate(headX+nx*depth,headY+ny*depth);
-      ctx.rotate(facing);ctx.scale(sideOn,1);ctx.rotate(-facing);
-    };
-    // A green molded cup and dark petal backs sit between the stem and the sunny face.
-    ctx.save();faceOrigin(-thickness*.64);
-    ellipse(ctx,0,0,r*.66,r*.66,linear(ctx,-r,-r,r,r,[[0,'#74974c'],[1,'#365841']]));
-    for(let i=0;i<12;i++)petal(ctx,i*Math.PI/6+Math.PI/12,r*.87,bloom*.92,i,true);
-    ctx.restore();
-    // Stacked silhouettes show the thickness of the pieces from this turning angle.
-    for(let j=1;j<=4;j++){
-      ctx.save();faceOrigin(mix(-thickness*.45,thickness*.65,j/4));
-      for(let i=0;i<12;i++)petal(ctx,i*Math.PI/6,r,bloom,i,true);
-      ellipse(ctx,0,0,r*.56,r*.56,'#775028');
-      ctx.restore();
-    }
-    ctx.save();faceOrigin(thickness*.83);
-    for(let i=0;i<12;i++)petal(ctx,i*Math.PI/6+Math.PI/12,r*.89,bloom*.9,i,true);
-    for(let i=0;i<12;i++)petal(ctx,i*Math.PI/6,r,bloom,i,false);
-    const cr=r*(.47+.05*bloom);
-    ellipse(ctx,0,0,cr*1.05,cr*1.05,'#704d2a');
-    ellipse(ctx,0,0,cr,cr,linear(ctx,-cr,-cr,cr,cr,[[0,'#92643a'],[.45,'#72502d'],[1,'#46301d']]));
-    ctx.strokeStyle='#e7ae4c';ctx.lineWidth=r*.046;ctx.beginPath();ctx.arc(0,0,cr*.96,0,Math.PI*2);ctx.stroke();
-    // Molded seed studs remain visible at an oblique angle.
-    for(let i=0;i<44;i++){
-      const a=i*2.39996323,dist=cr*.83*Math.sqrt((i+.5)/44),x=Math.cos(a)*dist,y=Math.sin(a)*dist,ss=r*.046;
-      const shade=i%3===0?'#b08046':i%3===1?'#977044':'#80603d';
-      stud(ctx,x,y,ss,ss*.91,shade,'#4e341f');
-    }
-    ctx.restore();
-    // Subtle warm motes, made only of light and not confetti.
-    if(!reduce.matches)for(let i=0;i<12;i++){
-      const x=w*(.46+seeded(i+13)*.53),y=h*(.25+seeded(i+143)*.58)+Math.sin(t*.0007+i)*8;
-      ctx.globalAlpha=(.07+.22*seeded(i+233))*warmth;ellipse(ctx,x,y,1.3,1.3,'#fff0ae');
-    }ctx.globalAlpha=1;
-  }
-  fit(coast);fit(flowerCanvas);updateTargets();p=targetP;f=targetF;applyScroll();
-  let lastDraw=-Infinity;
-  function frame(t){applyScroll();if(t-lastDraw>=30){lastDraw=t;const sceneTime=reduce.matches?0:t;if(activeCoast)coastDraw(sceneTime);if(activeFlower)flowerDraw(sceneTime);}requestAnimationFrame(frame)}
-  requestAnimationFrame(frame);
+let toastTimer;
+function toast(message){$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2750)}
+let audioContext=null,audioGain=null;
+function applySettings(){room.classList.toggle('dimmed',!!settings.dim);room.classList.toggle('dry',settings.weather==='wind');room.classList.toggle('windy',settings.weather==='gust');$('#light').setAttribute('aria-pressed',String(!!settings.dim));$('#light').setAttribute('aria-label',settings.dim?'Brighten the candlelight':'Dim the candlelight');if(audioGain){audioGain.gain.value=settings.volume;ambience.volume=1}else{ambience.volume=settings.volume}}
+applySettings();
+function soundStatus(){const playing=!ambience.paused;$('#sound').setAttribute('aria-pressed',String(playing));$('#sound').setAttribute('aria-label',playing?'Mute room ambience':'Enable room ambience');$('#soundLabel').textContent=playing?'Sound on':'Sound off';$('#soundIcon').textContent=playing?'♫':'♩';const b=$('#soundToggleInPanel');if(b)b.textContent=playing?'Pause ambience':'Play ambience'}
+async function toggleSound(){if(ambience.paused){try{if(!audioContext){const Ctx=window.AudioContext||window.webkitAudioContext;if(Ctx){try{audioContext=new Ctx();const source=audioContext.createMediaElementSource(ambience);audioGain=audioContext.createGain();source.connect(audioGain).connect(audioContext.destination);applySettings()}catch{audioContext=null;audioGain=null}}}if(audioContext?.state==='suspended')await audioContext.resume();await ambience.play();toast('The wind is here.')}catch{toast('Sound could not start. Tap again to try.')}}else{ambience.pause()}soundStatus()}
+$('#sound').addEventListener('click',toggleSound);ambience.addEventListener('play',soundStatus);ambience.addEventListener('pause',soundStatus);ambience.addEventListener('error',()=>{if(!ambience.paused)toast('The ambience is unavailable.');soundStatus()});
+$('#light').addEventListener('click',()=>{settings.dim=!settings.dim;persistSettings();applySettings();toast(settings.dim?'Candlelight dimmed.':'A little more warmth.');dismissWelcome()});
+soundStatus();
+
+const stations={
+cat:{title:'Your little familiar',kicker:'The bed',symbol:'☾',render:renderCat},
+window:{title:'The moonlit window',kicker:'A windy night',symbol:'☂',render:renderWindow},
+diary:{title:'Your secret diary',kicker:'Just for Tropa',symbol:'▤',render:renderDiary},
+tarot:{title:'The tarot table',kicker:'A moment for yourself',symbol:'✷',render:renderTarot},
+stars:{title:'The star chart',kicker:'Under the same sky',symbol:'✧',render:renderStars},
+tea:{title:'A little cup of comfort',kicker:'The tea corner',symbol:'♨',render:renderTea}
+};
+function openStation(name){if(!stations[name])return;if(!active)lastFocus=document.activeElement;active=name;focusArea(name);$$('.dock button').forEach(b=>b.classList.toggle('active',b.dataset.room===name));const s=stations[name];$('#panelTitle').textContent=s.title;$('#panelKicker').textContent=s.kicker;$('#panelSymbol').textContent=s.symbol;overlay.hidden=false;$('.app').inert=true;s.render();body.scrollTop=0;$('#closePanel').focus({preventScroll:true})}
+function closeStation(){if(!active)return;active=null;overlay.hidden=true;$('.app').inert=false;$$('.dock button').forEach(b=>b.classList.remove('active'));lastFocus?.focus?.({preventScroll:true});}
+$$('[data-room]').forEach(b=>b.addEventListener('click',()=>{if(Date.now()>ignoreTapUntil)openStation(b.dataset.room)}));$('#closePanel').addEventListener('click',closeStation);$('#dialogBackdrop').addEventListener('click',closeStation);
+document.addEventListener('keydown',e=>{if(!active)return;if(e.key==='Escape'){e.preventDefault();closeStation()}if(e.key==='Tab'){const focusables=[...panel.querySelectorAll('button:not(:disabled),input,textarea,select,[tabindex="0"]')].filter(el=>el.offsetParent!==null);if(!focusables.length)return;const a=focusables[0],z=focusables[focusables.length-1];if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}}});
+
+function renderCat(){
+ body.innerHTML='<div class="cat-sleep" id="catArt" aria-hidden="true">🐈‍⬛</div><h3 style="text-align:center">A little sleepy guardian</h3><p style="text-align:center">Curled up on your quilt while the wind rattles the window. Someone is very happy you are home.</p><div class="panel-card"><p id="catMood">The little cat is dreaming.</p><button class="action full" id="petCat">Pet the cat</button></div><p class="small">No rush. Nothing needs to happen tonight.</p>';
+ const moods=['A tiny purr escapes.','She stretches her paws, then curls up again.','A sleepy blink just for you.','She nestles closer to your hand.','A little tail flick. She is very content.'];
+ $('#petCat').addEventListener('click',()=>{settings.cat=(Number(settings.cat)||0)+1;persistSettings();$('#catMood').textContent=moods[(settings.cat-1)%moods.length];let art=$('#catArt');art.classList.remove('purring');void art.offsetWidth;art.classList.add('purring')});
+}
+function renderWindow(){
+ body.innerHTML='<div class="weather-art"><span class="weather-moon" aria-hidden="true">☾</span></div><p>The trees sway outside. Inside, it is warm and safe. Make the window feel like your kind of night.</p><label>Window weather (visual)</label><div class="weather-options"><button class="selector" data-weather="wind">Soft wind</button><button class="selector" data-weather="rain">Gentle rain</button><button class="selector" data-weather="gust">Wild wind</button></div><div class="divider"></div><label for="volume">Ambience volume</label><input id="volume" class="volume" type="range" min="0" max="100" step="1"><div class="row spread" style="margin-top:12px"><span class="small" id="volumeText"></span><button class="action" id="soundToggleInPanel">Play ambience</button></div><p class="small" style="margin-top:18px">The room ambience is a quiet loop. Sound begins only when you tap play.</p>';
+ const setWeather=()=>$$('[data-weather]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.weather===settings.weather)));
+ $$('[data-weather]').forEach(b=>b.addEventListener('click',()=>{settings.weather=b.dataset.weather;persistSettings();applySettings();setWeather();toast('Window weather changed.')}));
+ setWeather();$('#volume').value=Math.round(settings.volume*100);$('#volumeText').textContent=Math.round(settings.volume*100)+'%';
+ $('#volume').addEventListener('input',e=>{settings.volume=Number(e.target.value)/100;persistSettings();applySettings();$('#volumeText').textContent=e.target.value+'%'});
+ $('#soundToggleInPanel').addEventListener('click',toggleSound);soundStatus();
+}
+
+// Diary entries are stored locally, not uploaded. Text is assigned via value/textContent.
+let entries=read('entries',[]);
+if(!Array.isArray(entries))entries=[];
+entries=entries.filter(e=>e&&typeof e==='object'&&typeof e.id==='string'&&typeof e.title==='string'&&typeof e.text==='string');
+let selectedId=entries[0]?.id||null,deleteConfirm=false;
+function dateLabel(ts){const d=new Date(ts);return Number.isNaN(d.getTime())?'':d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}
+function makeEntry(){const now=Date.now();const e={id:String(now)+'-'+Math.random().toString(36).slice(2,7),title:'',text:'',updated:now};entries.unshift(e);selectedId=e.id;write('entries',entries);return e}
+function diaryStatus(saved){const status=$('#diaryStatus');if(status)status.textContent=saved?'Saved in this browser.':'Could not save. Storage is unavailable; export your entry before closing.'}
+function renderDiary(){
+ let e=entries.find(x=>x.id===selectedId);if(!e)e=entries[0]||makeEntry();selectedId=e.id;deleteConfirm=false;
+ body.innerHTML='<p class="small">A place for whatever is on your mind. Notes stay in this browser on this device. They are not encrypted; clearing browser data can remove them.</p><div class="row spread"><h3>Your pages</h3><button class="secondary" id="newPage">+ New page</button></div><div class="entry-list" id="entryList"></div><div class="divider"></div><label for="diaryTitle">Title</label><input class="text-input" id="diaryTitle" placeholder="Untitled thought" maxlength="120"><label for="diaryText" style="margin-top:15px">Dear diary...</label><textarea class="entry" id="diaryText" placeholder="Write anything. The room is listening quietly." rows="7"></textarea><span class="note-status" id="diaryStatus" aria-live="polite"></span><div class="row spread"><button class="secondary" id="exportDiary">Export diary</button><button class="secondary delete-btn" id="deleteDiary">Delete page</button></div>';
+ const list=$('#entryList'),title=$('#diaryTitle'),text=$('#diaryText');
+ function buildList(){list.replaceChildren(); for(const item of entries){const b=document.createElement('button');b.className='entry-tile'+(item.id===selectedId?' active':'');const t=document.createElement('strong');t.textContent=item.title.trim()||'Untitled thought';const dt=document.createElement('span');dt.textContent=dateLabel(item.updated);b.append(t,dt);b.addEventListener('click',()=>{selectedId=item.id;renderDiary()});list.append(b)}}
+ buildList();title.value=e.title;text.value=e.text;diaryStatus(storeWorks);
+ const update=()=>{e.title=title.value;e.text=text.value;e.updated=Date.now();diaryStatus(write('entries',entries));const t=list.querySelector('.active strong');if(t)t.textContent=e.title.trim()||'Untitled thought';const d=list.querySelector('.active span');if(d)d.textContent=dateLabel(e.updated)};
+ title.addEventListener('input',update);text.addEventListener('input',update);
+ $('#newPage').addEventListener('click',()=>{makeEntry();renderDiary();$('#diaryTitle').focus();$('#diaryTitle').scrollIntoView({block:'nearest'})});
+ $('#deleteDiary').addEventListener('click',()=>{if(!deleteConfirm){deleteConfirm=true;$('#deleteDiary').textContent='Confirm delete';return}entries=entries.filter(x=>x.id!==e.id);selectedId=entries[0]?.id||null;write('entries',entries);renderDiary();toast('Page deleted.')});
+ $('#exportDiary').addEventListener('click',()=>{const content=entries.map(item=>(item.title.trim()||'Untitled thought')+'\n'+dateLabel(item.updated)+'\n\n'+item.text).join('\n\n✦ · ✦ · ✦\n\n');const blob=new Blob([content],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Tropas-diary.txt';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);toast('Diary export prepared.')});
+}
+
+const tarot=[
+['0','The Fool','✧','New beginnings','You do not need to know the whole path before taking the first step. What small thing would you like to try?'],
+['I','The Magician','☿','Intention','Notice what is already within your reach. You have permission to make something beautiful with what you have.'],
+['II','The High Priestess','☽','Intuition','Make a little space for silence. What is the quiet part of you asking for right now?'],
+['III','The Empress','❀','Nurture','Give yourself the tenderness you offer to others. A small ritual of care is enough today.'],
+['VI','The Lovers','♥','Connection','Think of someone who makes you feel understood. What kind of love would you like to give and receive?'],
+['VIII','Strength','♌','Gentleness','Strength can be soft. Consider where patience, rather than force, might help you.'],
+['IX','The Hermit','✦','Rest','Turn away from the noise for a moment. A little solitude can make room for clarity.'],
+['X','Wheel of Fortune','⊛','Change','Not every change needs an immediate answer. What could you let unfold at its own pace?'],
+['XIV','Temperance','☯','Balance','Find a gentler rhythm between doing and resting. What would a balanced day look like for you?'],
+['XVII','The Star','✷','Hope','Imagine a small light that stays with you in the dark. What are you quietly looking forward to?'],
+['XVIII','The Moon','☾','Uncertainty','Not everything must be clear tonight. Let the unknown be a soft place to pause, not something to fear.'],
+['XIX','The Sun','☀','Joy','Remember a small moment that made you smile. Allow yourself to make room for more of those.'],
+['XXI','The World','◉','Wholeness','Take a moment to appreciate how far you have come. You do not need to be finished to be worthy.']
+];
+let deck=[],drawn=null;
+function shuffleDeck(){deck=[...tarot];for(let i=deck.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}drawn=null}
+function renderTarot(){
+ if(!deck.length)shuffleDeck();
+ if(!drawn){body.innerHTML='<p>Take a breath, think of a question, and choose one of the three cards. Let it be a little prompt for reflection.</p><div class="tarot-spread">'+[0,1,2].map(i=>'<button class="tarot-back" data-pick="'+i+'" aria-label="Reveal tarot card '+(i+1)+'"><span class="card-dot">✦</span><span class="card-dot">✦</span></button>').join('')+'</div><button class="secondary" id="shuffle">Shuffle cards</button><p class="small" style="margin-top:18px">For fun and quiet reflection, rather than predicting the future.</p>';$$('[data-pick]').forEach(b=>b.addEventListener('click',()=>{drawn=deck[Number(b.dataset.pick)];renderTarot()}));$('#shuffle').addEventListener('click',()=>{shuffleDeck();renderTarot();toast('The cards have been shuffled.')});return}
+ const [num,name,sym,theme,reflection]=drawn;
+ body.innerHTML='<div class="reading"><div class="tarot-face"><span class="roman">'+num+'</span><span class="card-symbol" aria-hidden="true">'+sym+'</span><span class="card-name">'+name+'</span></div><p class="eyebrow">'+theme+'</p><h3>'+name+'</h3><p>'+reflection+'</p><button class="action full" id="drawAgain">Draw another card</button><p class="small" style="margin-top:14px">A reflection to carry with you, not a prediction.</p></div>';
+ $('#drawAgain').addEventListener('click',()=>{shuffleDeck();renderTarot()});
+}
+
+const signs=[
+['Aries','♈','Mar 21 – Apr 19','Fire','What are you ready to begin, even if it is only a tiny step?'],
+['Taurus','♉','Apr 20 – May 20','Earth','What simple pleasure would make today feel more grounded?'],
+['Gemini','♊','May 21 – Jun 20','Air','What idea have you been curious about lately?'],
+['Cancer','♋','Jun 21 – Jul 22','Water','Where do you feel at home, and how can you bring a little of that feeling here?'],
+['Leo','♌','Jul 23 – Aug 22','Fire','What part of yourself would you like to celebrate today?'],
+['Virgo','♍','Aug 23 – Sep 22','Earth','What is one small thing you can make easier for yourself?'],
+['Libra','♎','Sep 23 – Oct 22','Air','What would balance look like in this moment?'],
+['Scorpio','♏','Oct 23 – Nov 21','Water','What feeling deserves space, rather than an explanation?'],
+['Sagittarius','♐','Nov 22 – Dec 21','Fire','Where would your curiosity take you if you let it wander?'],
+['Capricorn','♑','Dec 22 – Jan 19','Earth','Which dream could you nurture through one patient step?'],
+['Aquarius','♒','Jan 20 – Feb 18','Air','What kind of world would you love to help create?'],
+['Pisces','♓','Feb 19 – Mar 20','Water','What does your imagination need from you tonight?']
+];
+function renderStars(){
+ body.innerHTML='<p>Pick a zodiac sign to find its traditional element and a little question for your evening.</p><div class="stars-grid" id="signs"></div><div id="starReading"></div><p class="small">Astrological symbols are here for fun and reflection, not factual predictions.</p>';
+ const grid=$('#signs');for(const sign of signs){const b=document.createElement('button');b.className='sign';b.dataset.sign=sign[0];b.innerHTML='<span aria-hidden="true">'+sign[1]+'</span>'+sign[0];b.addEventListener('click',()=>{settings.sign=sign[0];persistSettings();showSign()});grid.append(b)}
+ function showSign(){const sign=signs.find(s=>s[0]===settings.sign);$$('.sign').forEach(b=>{b.classList.toggle('active',b.dataset.sign===settings.sign);b.setAttribute('aria-pressed',String(b.dataset.sign===settings.sign))});$('#starReading').innerHTML=sign?'<div class="panel-card star-reading"><div class="large-symbol">'+sign[1]+'</div><h3>'+sign[0]+'</h3><p class="small">'+sign[2]+' · '+sign[3]+'</p><p>'+sign[4]+'</p></div>':''}
+ showSign();
+}
+
+let teaEnd=0,teaRemaining=180,teaReady=false;
+function teaUpdate(){
+ if(teaEnd){teaRemaining=Math.max(0,Math.ceil((teaEnd-Date.now())/1000));if(!teaRemaining){teaEnd=0;teaReady=true;toast('Your tea is ready, Tropa. ☕')}}
+ if(active==='tea'&&$('#timer')){const m=Math.floor(teaRemaining/60),s=teaRemaining%60;$('#timer').textContent=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');$('#teaStart').textContent=teaEnd?'Pause timer':teaReady?'Brew another cup':'Start brewing';$('#teaNote').textContent=teaReady?'Your tea is ready. Make a quiet moment for yourself.':teaEnd?'Let it steep a little longer.':'A three-minute tea ritual, just for you.'}
+}
+setInterval(teaUpdate,250);
+function renderTea(){
+ body.innerHTML='<div class="big-object" aria-hidden="true">☕</div><p style="text-align:center">A warm cup, a soft blanket and the sound of the wind. That is a perfectly good evening.</p><div class="panel-card"><p id="teaNote" style="text-align:center">A three-minute tea ritual, just for you.</p><div id="timer" class="timer" role="timer" aria-label="Tea timer">03:00</div><div class="row" style="justify-content:center"><button class="action" id="teaStart">Start brewing</button><button class="secondary" id="teaReset">Reset</button></div></div><p class="small">You can wander around the room while the timer runs.</p>';
+ $('#teaStart').addEventListener('click',()=>{if(teaEnd){teaRemaining=Math.max(1,Math.ceil((teaEnd-Date.now())/1000));teaEnd=0}else{if(teaReady){teaRemaining=180;teaReady=false}teaEnd=Date.now()+teaRemaining*1000}teaUpdate()});
+ $('#teaReset').addEventListener('click',()=>{teaEnd=0;teaRemaining=180;teaReady=false;teaUpdate()});teaUpdate();
+}
+fit();
 })();
